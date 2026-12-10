@@ -25,9 +25,9 @@ def export(token, sid):
         students = con.execute('SELECT student_name,student_number,method,submitted_at FROM attendance WHERE session_id=? ORDER BY id', (sid,)).fetchall()
     out = io.StringIO(newline='')
     writer = csv.writer(out)
-    headers = ['Programme','Unit','Unit code','Lecturer','Coordinator','Date','Day','Year','Semester','Start time','End time','Lecturer acknowledgment','Coordinator acknowledgment','Student name','Student number','Method','Submitted at']
+    headers = ['Programme','Unit','Unit code','Lecturer','Coordinator','Date','Day','Year','Semester','Start time','End time','Lecturer acknowledgment','Coordinator acknowledgment','Room','Room latitude','Room longitude','Room accuracy (m)','Room captured at','Student name','Student number','Method','Submitted at']
     writer.writerow(headers)
-    base = [s['programme'],s['unit'],s['unit_code'],s['lecturer'],s['coordinator'],s['lecture_date'],s['day'],s['lecture_date'][:4],s['semester'],s['start_time'],s['end_time'],s['lecturer_ack'],s['coordinator_ack']]
+    base = [s['programme'],s['unit'],s['unit_code'],s['lecturer'],s['coordinator'],s['lecture_date'],s['day'],s['lecture_date'][:4],s['semester'],s['start_time'],s['end_time'],s['lecturer_ack'],s['coordinator_ack'],s['room_name_snapshot'],s['room_latitude_snapshot'],s['room_longitude_snapshot'],s['room_accuracy_snapshot'],s['room_captured_at_snapshot']]
     for student in students:
         writer.writerow([csv_safe(x) for x in base + list(student)])
     response = make_response('\ufeff' + out.getvalue())
