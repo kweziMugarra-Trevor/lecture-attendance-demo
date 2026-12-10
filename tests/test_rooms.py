@@ -12,15 +12,19 @@ class RoomManagementTests(unittest.TestCase):
         self.db_path = Path(self.temp.name) / 'test.sqlite3'
         attendance_app.DB_PATH = str(self.db_path)
         attendance_app.init_db()
+        attendance_app.init_student_tables()
         attendance_app.app.config.update(TESTING=True)
         self.client = attendance_app.app.test_client()
         self.token = attendance_app.ADMIN_TOKEN
+        self.client.get(f'/admin/{self.token}')
+        with self.client.session_transaction() as sess:
+            self.admin_csrf = sess['_csrf']
 
     def tearDown(self):
         self.temp.cleanup()
 
     def database(self):
-        con = sqlite3.connect(self.db_path)
+        con = sqlite3.connect(self.db_path, factory=attendance_app.ClosingSQLiteConnection)
         con.row_factory = sqlite3.Row
         con.execute('PRAGMA foreign_keys=ON')
         return con
@@ -29,7 +33,7 @@ class RoomManagementTests(unittest.TestCase):
         return self.client.post(f'/admin/{self.token}/rooms/save', data={
             'room_id': room_id, 'name': name, 'latitude': latitude,
             'longitude': longitude, 'accuracy': accuracy,
-            'captured_at': '2026-12-10T06:00:00.000Z', 'confirm_location': confirmed,
+            'captured_at': '2026-12-10T06:00:00.000Z', 'confirm_location': confirmed, 'csrf_token': self.admin_csrf,
         })
 
     def create_session(self, room_id=''):
@@ -37,7 +41,7 @@ class RoomManagementTests(unittest.TestCase):
             'programme': 'Demo programme', 'unit': 'Test unit', 'unit_code': 'DEMO 1',
             'lecturer': 'Test lecturer', 'coordinator': 'Test coordinator',
             'lecture_date': '2026-12-10', 'semester': 'Semester 1',
-            'start_time': '09:00', 'end_time': '10:00', 'room_id': room_id,
+            'start_time': '09:00', 'end_time': '10:00', 'room_id': room_id, 'csrf_token': self.admin_csrf,
         })
 
     def test_location_is_not_saved_without_explicit_confirmation(self):
@@ -122,8 +126,10 @@ class RoomManagementTests(unittest.TestCase):
         con.close()
         attendance_app.DB_PATH = str(legacy)
         attendance_app.init_db()
+        attendance_app.init_student_tables()
         attendance_app.init_db()
-        with sqlite3.connect(legacy) as migrated:
+        attendance_app.init_student_tables()
+        with sqlite3.connect(legacy, factory=attendance_app.ClosingSQLiteConnection) as migrated:
             self.assertEqual(migrated.execute("SELECT COUNT(*) FROM sessions WHERE id='old-sid'").fetchone()[0], 1)
             self.assertEqual(migrated.execute('SELECT COUNT(*) FROM attendance').fetchone()[0], 1)
             self.assertIsNone(migrated.execute('SELECT room_id,room_name_snapshot FROM sessions WHERE id=?', ('old-sid',)).fetchone()[0])
