@@ -5,15 +5,75 @@
             if end <= start:
                 raise ValueError('End time must be later than start time on the same day.')
             sid = secrets.token_urlsafe(18)
+            room_id = clean(request.form.get('room_id'), 'Room', 100, False)
+            now = datetime.now().astimezone().isoformat(timespec='seconds')
             with db() as con:
-                con.execute('''INSERT INTO sessions (id,programme,unit,unit_code,lecturer,coordinator,lecture_date,day,semester,start_time,end_time,created_at)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)''', (sid,fields['programme'],fields['unit'],fields['unit_code'],fields['lecturer'],fields['coordinator'],lecture_date.isoformat(),lecture_date.strftime('%A'),fields['semester'],start.strftime('%H:%M'),end.strftime('%H:%M'),datetime.now().astimezone().isoformat(timespec='seconds')))
+                con.execute('BEGIN IMMEDIATE')
+                room = con.execute('SELECT * FROM rooms WHERE id=?', (room_id,)).fetchone() if room_id else None
+                if room_id and room is None:
+                    raise ValueError('The selected room no longer exists. Reload and choose a saved room.')
+                con.execute('''INSERT INTO sessions
+                    (id,programme,unit,unit_code,lecturer,coordinator,lecture_date,day,semester,start_time,end_time,created_at,
+                     room_id,room_name_snapshot,room_latitude_snapshot,room_longitude_snapshot,room_accuracy_snapshot,room_captured_at_snapshot)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                    (sid,fields['programme'],fields['unit'],fields['unit_code'],fields['lecturer'],fields['coordinator'],
+                     lecture_date.isoformat(),lecture_date.strftime('%A'),fields['semester'],start.strftime('%H:%M'),end.strftime('%H:%M'),now,
+                     room['id'] if room else None, room['name'] if room else None, room['latitude'] if room else None,
+                     room['longitude'] if room else None, room['accuracy'] if room else None, room['captured_at'] if room else None))
             return redirect(url_for('manage', token=token, sid=sid))
         except ValueError as exc:
             error = str(exc) or 'Please check the date and times.'
     with db() as con:
         sessions = con.execute('SELECT * FROM sessions ORDER BY rowid DESC LIMIT 200').fetchall()
-    return render_template('admin.html', token=token, sessions=sessions, error=error, today=date.today().isoformat(), lan=LAN_IP)
+        rooms = con.execute('SELECT * FROM rooms ORDER BY name COLLATE NOCASE, id').fetchall()
+    notice = request.args.get('notice')
+    return render_template('admin.html', token=token, sessions=sessions, rooms=rooms, error=error, notice=notice, today=date.today().isoformat(), lan=LAN_IP)
+
+
+@app.route('/admin/<token>/rooms/save', methods=['POST'])
+@admin_required
+def save_room(token):
+    try:
+        if request.form.get('confirm_location') != 'yes':
+            raise ValueError('Confirm that the browser-reported room location and accuracy are acceptable before saving.')
+        name = clean(request.form.get('name'), 'Room name', 100)
+        room_id = clean(request.form.get('room_id'), 'Room', 100, False)
+        try:
+            latitude = float(request.form.get('latitude', ''))
+            longitude = float(request.form.get('longitude', ''))
+            accuracy = float(request.form.get('accuracy', ''))
+            captured_value = request.form.get('captured_at', '')
+            # Browser toISOString() ends in Z; normalize it for Python versions before 3.11.
+            if captured_value.endswith('Z'):
+                captured_value = captured_value[:-1] + '+00:00'
+            captured = datetime.fromisoformat(captured_value)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError('Location capture is missing or invalid. Capture the location again.')
+        if not all(math.isfinite(v) for v in (latitude, longitude, accuracy)) or not -90 <= latitude <= 90 or not -180 <= longitude <= 180 or accuracy <= 0:
+            raise ValueError('Coordinates or reported accuracy are invalid. Capture the location again.')
+        if captured.tzinfo is None:
+            raise ValueError('Capture time is invalid. Capture the location again.')
+        captured_at = captured.isoformat(timespec='seconds')
+        now = datetime.now().astimezone().isoformat(timespec='seconds')
+        with db() as con:
+            con.execute('BEGIN IMMEDIATE')
+            if room_id:
+                previous = con.execute('SELECT * FROM rooms WHERE id=?', (room_id,)).fetchone()
+                if previous is None:
+                    raise ValueError('That saved room no longer exists. Reload and try again.')
+                if name != previous['name']:
+                    raise ValueError('A recapture keeps the saved room name. Reload and select it again.')
+                con.execute('UPDATE rooms SET latitude=?,longitude=?,accuracy=?,captured_at=?,updated_at=? WHERE id=?',
+                            (latitude, longitude, accuracy, captured_at, now, room_id))
+                notice = 'Saved room location updated. Past session locations remain unchanged.'
+            else:
+                room_id = secrets.token_urlsafe(18)
+                con.execute('INSERT INTO rooms (id,name,latitude,longitude,accuracy,captured_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)',
+                            (room_id,name,latitude,longitude,accuracy,captured_at,now,now))
+                notice = 'Room and confirmed location saved.'
+        return redirect(url_for('admin', token=token, notice=notice))
+    except ValueError as exc:
+        return redirect(url_for('admin', token=token, notice=str(exc)))
 
 
 @app.route('/admin/<token>/session/<sid>')
