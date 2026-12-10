@@ -20,6 +20,58 @@ def remaining():
     return CODE_SECONDS - int(time.time()) % CODE_SECONDS
 
 
+def student_join_url(sid):
+    if ATTENDANCE_PUBLIC_URL:
+        return f'{ATTENDANCE_PUBLIC_URL}/join/{sid}'
+    if LAN_IP:
+        return f'http://{LAN_IP}:{PORT}/join/{sid}'
+    return None
+
+
+def validate_checkin_location(sid, latitude_value, longitude_value, timestamp_value, now=None):
+    """Validate one fresh browser-reported point; never retain the student's coordinates."""
+    try:
+        latitude = float(latitude_value)
+        longitude = float(longitude_value)
+        captured_ms = float(timestamp_value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError('A fresh location check is required. Allow location access and try again, or ask the coordinator to use manual entry.')
+    if (not all(math.isfinite(value) for value in (latitude, longitude, captured_ms))
+            or not -90 <= latitude <= 90 or not -180 <= longitude <= 180
+            or captured_ms <= 0):
+        raise ValueError('The location data is invalid. Retry the location check, or ask the coordinator to use manual entry.')
+
+    current = time.time() if now is None else now
+    age = current - captured_ms / 1000.0
+    if age > MAX_LOCATION_AGE_SECONDS or age < -MAX_LOCATION_FUTURE_SECONDS:
+        raise ValueError('The location check is too old or has an invalid timestamp. Retry location access, or ask the coordinator to use manual entry.')
+
+    with db() as con:
+        session = con.execute('SELECT room_id,room_latitude_snapshot,room_longitude_snapshot FROM sessions WHERE id=?', (sid,)).fetchone()
+    if session is None:
+        abort(404)
+    if not session['room_id'] or session['room_latitude_snapshot'] is None or session['room_longitude_snapshot'] is None:
+        raise ValueError('This session has no saved room location. Ask the coordinator to use manual entry.')
+    try:
+        room_lat = float(session['room_latitude_snapshot'])
+        room_lon = float(session['room_longitude_snapshot'])
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError('This session has no valid saved room location. Ask the coordinator to use manual entry.')
+    if (not math.isfinite(room_lat) or not math.isfinite(room_lon)
+            or not -90 <= room_lat <= 90 or not -180 <= room_lon <= 180):
+        raise ValueError('This session has no valid saved room location. Ask the coordinator to use manual entry.')
+
+    # Haversine great-circle distance in metres; the boundary is inclusive.
+    earth_radius_m = 6_371_000.0
+    lat1, lat2 = math.radians(room_lat), math.radians(latitude)
+    dlat = lat2 - lat1
+    dlon = math.radians(longitude - room_lon)
+    a = math.sin(dlat / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlon / 2) ** 2
+    distance = 2 * earth_radius_m * math.asin(min(1.0, math.sqrt(a)))
+    if distance > MAX_CHECKIN_DISTANCE_M:
+        raise ValueError('The browser-reported location is outside the 8 metre check-in range. Move closer and retry, or ask the coordinator to use manual entry.')
+
+
 def record(sid, name, number, method, pin=None):
     name = clean(name, 'Student name', 100)
     number = clean(number, 'Student number', 60)
