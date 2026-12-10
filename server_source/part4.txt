@@ -11,6 +11,7 @@
 @app.route('/admin/<token>/session/<sid>/close', methods=['POST'])
 @admin_required
 def close(token, sid):
+    _check_csrf()
     get_session(sid)
     with db() as con:
         con.execute("UPDATE sessions SET status='closed' WHERE id=?", (sid,))
@@ -34,34 +35,3 @@ def export(token, sid):
     response.headers['Content-Type'] = 'text/csv; charset=utf-8'
     response.headers['Content-Disposition'] = 'attachment; filename="attendance.csv"'
     return response
-
-
-@app.route('/join/<sid>', methods=['GET','POST'])
-def join(sid):
-    s = get_session(sid)
-    error = None
-    success = False
-    if request.method == 'POST':
-        # Basic per-IP throttling; not a guarantee against distributed guessing.
-        now = time.time()
-        ip = request.remote_addr or 'unknown'
-        queue = attempts[ip]
-        while queue and queue[0] < now - 60:
-            queue.popleft()
-        if len(queue) >= 12:
-            return render_template('join.html', s=s, error='Too many attempts. Wait one minute and try again.', success=False), 429
-        queue.append(now)
-        try:
-            validate_checkin_location(sid, request.form.get('latitude'), request.form.get('longitude'), request.form.get('location_timestamp'))
-            record(sid, request.form.get('student_name'), request.form.get('student_number'), 'phone', request.form.get('pin'))
-            success = True
-        except ValueError as exc:
-            error = str(exc)
-    return render_template('join.html', s=s, error=error, success=success)
-
-
-if __name__ == '__main__':
-    init_db()
-    logging.getLogger('werkzeug').setLevel(logging.ERROR)  # Avoid logging secret URLs.
-    print('\nATTENDANCE DEMO — Keep this admin link private:', flush=True)
-    print(f'http://127.0.0.1:{PORT}/admin/{ADMIN_TOKEN}', flush=True)

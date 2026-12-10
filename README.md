@@ -46,31 +46,6 @@ The student number is checked case-insensitively with spaces ignored within a se
 ## Connecting phones / troubleshooting
 
 - The laptop admin URL uses `127.0.0.1` only on the laptop. A phone's `127.0.0.1` points to the phone itself. With the default HTTP LAN setup, the student QR uses your **laptop's Wi-Fi IPv4 address**, for example `http://192.168.1.12:5000/join/...` (your actual address will differ). For geolocation on phones, configure a trusted HTTPS origin as described below.
-- The app attempts to detect this address and prints it at startup. VPNs, multiple adapters or unusual networks can make it choose the wrong one. In a separate Command Prompt, run `ipconfig`, find **IPv4 Address** under your connected Wi-Fi adapter, and compare it with the student link. If it differs or wasn't detected, stop the app with Ctrl+C and set the address before restarting:
+- The app attempts to detect this address and prints it at startup. VPNs, multiple adapters or unusual networks can make it choose the wrong one. In a separate Command Prompt, run `ipconfig`, find **IPv4 Address** under your connected Wi-Fi adapter, and compare it with the student link.
 
-   ```bat
-   set ATTENDANCE_HOST=192.168.1.12
-   python app.py
-   ```
-
-   Replace the example with your actual laptop Wi-Fi IPv4 address. Then use the new admin link, open the session again and display the new QR. The setting affects only this Command Prompt window. Do not set it to `127.0.0.1` or `0.0.0.0`.
-- Keep the laptop awake and `python app.py` running. With the default LAN link, check the phone is on the same Wi-Fi, not mobile data or a guest network that blocks device-to-device traffic. Confirm the firewall allows private-network access. Disable a VPN temporarily if it is interfering. Reload the coordinator page if the current PIN stops refreshing.
-- For phone geolocation, use a trusted HTTPS origin that is reachable on the phone and routes securely to this app. Set `ATTENDANCE_PUBLIC_URL=https://attendance.example.edu` in the app environment before starting; this changes the student QR/link only. It does **not** configure TLS or make the Flask development server safe for public exposure. The TLS endpoint/reverse proxy must already be correctly configured and restricted; do not expose the development server to the internet. Leave this unset to preserve the existing HTTP LAN links (which cannot access phone geolocation). Do not use an untrusted certificate or public tunnel for real student data.
-- If port 5000 is already in use, stop the other app or set another port before starting: `set ATTENDANCE_PORT=5001` then `python app.py`. The generated links use that port.
-
-## Restart, storage and removal
-
-For later use, open Command Prompt in the extracted folder and run:
-
-```bat
-.venv\Scripts\activate
-python app.py
-```
-
-Use the **new** admin link printed after each restart; older admin links and previous PINs will no longer work. Sessions and entries persist in the local `attendance.sqlite3` file next to `app.py`; only the admin secret and PIN signing key change on restart. Stop the app with Ctrl+C. To reset demo data, first stop the app, then delete `attendance.sqlite3` (this permanently removes all saved sessions). Store, share, and delete any CSV exports responsibly; deleting the database does not delete exported files.
-
-Optional advanced configuration: `ATTENDANCE_HOST` sets the advertised LAN IPv4 address, `ATTENDANCE_PUBLIC_URL` sets a trusted HTTPS origin for the student link/QR only, `ATTENDANCE_PORT` changes the listening port (default 5000), and `ATTENDANCE_DB` sets the SQLite file path (default `attendance.sqlite3` in this folder). The server always binds `0.0.0.0`; `ATTENDANCE_HOST` changes the QR address, not the bind address. No secret needs to be configured or stored.
-
-## Important limits
-
-A QR and short-lived PIN can be relayed to someone elsewhere, and names/numbers can be entered by someone else. This is **not proof of presence or identity**. Basic rate limiting and a private random admin URL are not a complete security solution. The built-in Flask development server serves HTTP and is not production-ready; any HTTPS must come from a separately secured TLS endpoint, and learning the admin URL grants coordinator access. Do not expose the development server to the public internet. Student location is checked only on submission and is not stored, but browser coordinates can be spoofed and are not proof of presence. No continuous camera monitoring or student password is used. Review privacy, retention, access controls and university policy before considering any real deployment.
+[More](docs/other.md)

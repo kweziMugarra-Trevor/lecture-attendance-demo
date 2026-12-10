@@ -1,0 +1,131 @@
+def _consume_challenge(challenge_id, purpose, identifier, code):
+    now = time.time()
+    with db() as con:
+        con.execute('BEGIN IMMEDIATE')
+        row = con.execute('SELECT * FROM auth_challenges WHERE id=? AND purpose=? AND identifier_key=?',
+                          (challenge_id, purpose, identifier)).fetchone()
+        if not row or row['expires_at'] < now or row['attempts'] >= AUTH_CODE_LIMIT:
+            if row:
+                con.execute('DELETE FROM auth_challenges WHERE id=?', (challenge_id,))
+            return None
+        if not hmac.compare_digest(row['code_hash'], _code_hash(code)):
+            con.execute('UPDATE auth_challenges SET attempts=attempts+1 WHERE id=?', (challenge_id,))
+            return None
+        payload = json.loads(row['payload'])
+        con.execute('DELETE FROM auth_challenges WHERE id=?', (challenge_id,))
+        return payload
+
+
+def _get_student_by_number(number):
+    key = ''.join((number or '').split()).casefold()
+    with db() as con:
+        return con.execute('SELECT * FROM students WHERE number_key=?', (key,)).fetchone()
+
+
+def _auth_context(sid):
+    s = get_session(sid)
+    student_id = session.get('student_id')
+    if student_id is not None:
+        expires_at = session.get('auth_expires_at')
+        with db() as con:
+            auth = con.execute('SELECT auth_version FROM students WHERE id=?', (student_id,)).fetchone()
+        if (not isinstance(expires_at, (int, float)) or expires_at <= time.time()
+                or not auth or auth['auth_version'] != session.get('auth_version')):
+            session.pop('student_id', None)
+            session.pop('auth_version', None)
+            session.pop('auth_expires_at', None)
+    context = session.get('checkin_pass') or {}
+    if s['status'] != 'open':
+        return s, False
+    valid = context.get('sid') == sid and isinstance(context.get('expires'), (int, float)) and context['expires'] >= time.time()
+    if not valid:
+        session.pop('checkin_pass', None)
+    return s, bool(valid)
+
+
+def _student_redirect(sid):
+    return redirect(url_for('join_account', sid=sid))
+
+
+def _activate_student(student):
+    passed = session.get('checkin_pass')
+    session.clear()  # Rotate signed session contents at authentication boundary.
+    session['_csrf'] = secrets.token_urlsafe(32)
+    session['student_id'] = student['id']
+    session['auth_version'] = student['auth_version']
+    session['auth_expires_at'] = time.time() + app.permanent_session_lifetime.total_seconds()
+    if passed:
+        session['checkin_pass'] = passed
+    session.permanent = True
+
+
+def _render_auth(sid, s, page='account', error=None, notice=None):
+    _, passed = _auth_context(sid)
+    student = None
+    if session.get('student_id'):
+        with db() as con:
+            student = con.execute('SELECT id,student_name,student_number FROM students WHERE id=?', (session['student_id'],)).fetchone()
+        if not student:
+            session.pop('student_id', None)
+    return render_template('student_auth.html', s=s, page=page, passed=passed, student=student, error=error, notice=notice)
+
+
+@app.route('/join/<sid>', methods=['GET', 'POST'])
+def student_code(sid):
+    s = get_session(sid)
+    error = None
+    if request.method == 'POST':
+        _check_csrf()
+        if not _rate_limit('ip:' + _ip_key(), 30, 600) or not _rate_limit('code:' + _ip_key() + ':' + sid, 8, 600):
+            return render_template('join.html', s=s, error='Too many attempts. Wait and try again.', success=False), 429
+        supplied = request.form.get('pin', '')
+        if s['status'] != 'open':
+            error = 'This session is closed and no longer accepts attendance.'
+        elif len(supplied) != 6 or not supplied.isascii() or not supplied.isdigit() or not hmac.compare_digest(supplied, code_for(sid)):
+            error = 'Invalid or expired code. Ask the coordinator for the current code and try again.'
+        else:
+            session['checkin_pass'] = {'sid': sid, 'expires': time.time() + CHECKIN_PASS_TTL}
+            return _student_redirect(sid)
+    return render_template('join.html', s=s, error=error, success=False)
+
+
+@app.route('/join/<sid>/account', methods=['GET'])
+def join_account(sid):
+    s, passed = _auth_context(sid)
+    if not passed:
+        return redirect(url_for('student_code', sid=sid))
+    return _render_auth(sid, s)
+
+
+@app.route('/join/<sid>/register', methods=['GET', 'POST'])
+def register_student(sid):
+    s, passed = _auth_context(sid)
+    if not passed:
+        return redirect(url_for('student_code', sid=sid))
+    if request.method == 'GET':
+        return _render_auth(sid, s, 'register')
+    _check_csrf()
+    if not _rate_limit('register-ip:' + _ip_key(), 8, 3600):
+        return _render_auth(sid, s, 'register', 'Too many requests. Wait before trying again.'), 429
+    try:
+        name = clean(request.form.get('student_name'), 'Full name', 100)
+        number = clean(request.form.get('student_number'), 'Student number', 60)
+        number_key = ''.join(number.split()).casefold()
+        email = _email(request.form.get('email'))
+        if len(number_key) < 2 or not re.fullmatch(r'[\w./-]{2,60}', number_key, re.UNICODE):
+            raise ValueError('Enter a valid student number.')
+        # Duplicate checks are deliberately not disclosed in the response.
+        with db() as con:
+            exists = con.execute('SELECT 1 FROM students WHERE number_key=? OR email_key=?', (number_key, email)).fetchone()
+        if exists:
+            session['registration_id'] = number_key
+            session['registration_challenge'] = ''
+            return _render_auth(sid, s, 'verify-register', notice='If eligible, a verification code was sent to your university email.')
+        challenge_id = _create_challenge('register', number_key, email, {'student_name': name, 'student_number': number, 'number_key': number_key, 'email': email})
+        session['registration_id'] = number_key
+        session['registration_challenge'] = challenge_id
+        return _render_auth(sid, s, 'verify-register', notice='If eligible, a verification code was sent to your university email.')
+    except (ValueError, RuntimeError) as exc:
+        return _render_auth(sid, s, 'register', str(exc))
+
+

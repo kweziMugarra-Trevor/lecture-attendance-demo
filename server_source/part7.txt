@@ -1,0 +1,130 @@
+@app.route('/join/<sid>/register/verify', methods=['POST'])
+def verify_registration(sid):
+    s, passed = _auth_context(sid)
+    if not passed:
+        return redirect(url_for('student_code', sid=sid))
+    _check_csrf()
+    number_key = session.get('registration_id', '')
+    if not number_key or not _rate_limit('verify-ip:' + _ip_key(), 15, 600) or not _rate_limit('verify-id:' + number_key, 8, 600):
+        return _render_auth(sid, s, 'verify-register', 'We could not verify these details. Request a new code and try again.'), 429
+    code = request.form.get('verification_code', '')
+    if request.form.get('challenge_id', '') != session.get('registration_challenge', ''):
+        return _render_auth(sid, s, 'verify-register', 'Code invalid or expired. Request a new code and try again.')
+    password = request.form.get('password', '')
+    confirmation = request.form.get('confirm_password', '')
+    if len(password) < 12 or len(password) > 256 or password != confirmation:
+        return _render_auth(sid, s, 'verify-register', 'Choose a matching password of at least 12 characters.')
+    payload = _consume_challenge(request.form.get('challenge_id', ''), 'register', number_key, code)
+    if not payload:
+        return _render_auth(sid, s, 'verify-register', 'Code invalid or expired. Request a new code and try again.')
+    try:
+        hashed = generate_password_hash(password, method='scrypt')
+        with db() as con:
+            con.execute('BEGIN IMMEDIATE')
+            con.execute('INSERT INTO students(student_number,number_key,student_name,email,email_key,password_hash,email_verified_at,created_at) VALUES(?,?,?,?,?,?,?,?)',
+                        (payload['student_number'], payload['number_key'], payload['student_name'], payload['email'], payload['email'], hashed, datetime.now().astimezone().isoformat(timespec='seconds'), datetime.now().astimezone().isoformat(timespec='seconds')))
+            student = con.execute('SELECT * FROM students WHERE number_key=?', (number_key,)).fetchone()
+    except sqlite3.IntegrityError:
+        return _render_auth(sid, s, 'register', 'We could not complete registration. Check your details or use account recovery.')
+    _activate_student(student)
+    return redirect(url_for('student_checkin', sid=sid))
+
+
+@app.route('/join/<sid>/login', methods=['POST'])
+def login_student(sid):
+    s, passed = _auth_context(sid)
+    if not passed:
+        return redirect(url_for('student_code', sid=sid))
+    _check_csrf()
+    number = request.form.get('student_number', '')
+    key = ''.join(number.split()).casefold()
+    if not _rate_limit('login-ip:' + _ip_key(), 20, 600) or not _rate_limit('login-id:' + key, 8, 600):
+        return _render_auth(sid, s, 'account', 'Unable to sign in. Check your details or wait before trying again.'), 429
+    student = _get_student_by_number(number)
+    # Perform a dummy hash verification to reduce account-enumeration timing differences.
+    valid = bool(student and check_password_hash(student['password_hash'], request.form.get('password', '')))
+    if not valid:
+        check_password_hash(generate_password_hash('not-a-real-password-for-timing'), request.form.get('password', ''))
+        return _render_auth(sid, s, 'account', 'Unable to sign in. Check your details and try again.'), 200
+    _activate_student(student)
+    return redirect(url_for('student_checkin', sid=sid))
+
+
+@app.route('/join/<sid>/forgot', methods=['GET', 'POST'])
+def forgot_password(sid):
+    s, passed = _auth_context(sid)
+    if not passed:
+        return redirect(url_for('student_code', sid=sid))
+    if request.method == 'GET':
+        return _render_auth(sid, s, 'forgot')
+    _check_csrf()
+    number = request.form.get('student_number', '')
+    key = ''.join(number.split()).casefold()
+    session['reset_number_key'] = key
+    generic = 'If the account is eligible, a password reset code was sent to its university email.'
+    if not _rate_limit('reset-ip:' + _ip_key(), 8, 3600) or not _rate_limit('reset-id:' + key, 3, 3600):
+        return _render_auth(sid, s, 'forgot', generic)
+    student = _get_student_by_number(number)
+    if student:
+        try:
+            challenge_id = _create_challenge('reset', key, student['email_key'], {'student_id': student['id']})
+            session['reset_challenge'] = challenge_id
+        except RuntimeError:
+            # Same public response whether the account exists or delivery failed.
+            pass
+    return _render_auth(sid, s, 'reset', notice=generic)
+
+
+@app.route('/join/<sid>/forgot/reset', methods=['POST'])
+def reset_password(sid):
+    s, passed = _auth_context(sid)
+    if not passed:
+        return redirect(url_for('student_code', sid=sid))
+    _check_csrf()
+    challenge_id = session.get('reset_challenge', '')
+    code = request.form.get('verification_code', '')
+    password = request.form.get('password', '')
+    confirmation = request.form.get('confirm_password', '')
+    if len(password) < 12 or len(password) > 256 or password != confirmation:
+        return _render_auth(sid, s, 'reset', 'Choose a matching password of at least 12 characters.')
+    # Need identifier key for lookup; the challenge is bound to the submitted number.
+    key = session.get('reset_number_key', '')
+    payload = _consume_challenge(challenge_id, 'reset', key, code)
+    if not payload:
+        return _render_auth(sid, s, 'forgot', 'Code invalid or expired. Request a new code and try again.')
+    hashed = generate_password_hash(password, method='scrypt')
+    with db() as con:
+        con.execute('BEGIN IMMEDIATE')
+        con.execute('UPDATE students SET password_hash=?,auth_version=auth_version+1 WHERE id=?', (hashed, payload['student_id']))
+    session.pop('reset_challenge', None)
+    return _render_auth(sid, s, 'account', notice='Password updated. Sign in with your new password.')
+
+
+@app.route('/join/<sid>/checkin', methods=['GET', 'POST'])
+def student_checkin(sid):
+    s, passed = _auth_context(sid)
+    if not passed:
+        return redirect(url_for('student_code', sid=sid))
+    student = None
+    if session.get('student_id'):
+        with db() as con:
+            student = con.execute('SELECT * FROM students WHERE id=?', (session['student_id'],)).fetchone()
+    if not student:
+        session.pop('student_id', None)
+        return _student_redirect(sid)
+    error = None
+    success = False
+    if request.method == 'POST':
+        _check_csrf()
+        if not _rate_limit('checkin-ip:' + _ip_key(), 30, 600):
+            return render_template('join.html', s=s, error='Too many attempts. Wait and try again.', success=False), 429
+        try:
+            validate_checkin_location(sid, request.form.get('latitude'), request.form.get('longitude'), request.form.get('location_timestamp'))
+            # Identity comes only from the verified, logged-in database record; submitted names/numbers are ignored.
+            record_student_for_session(sid, student)
+            success = True
+        except ValueError as exc:
+            error = str(exc)
+    return render_template('checkin_student.html', s=s, error=error, success=success, student=student)
+
+

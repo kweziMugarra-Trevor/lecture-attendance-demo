@@ -33,6 +33,7 @@
 @app.route('/admin/<token>/rooms/save', methods=['POST'])
 @admin_required
 def save_room(token):
+    _check_csrf()
     try:
         if request.form.get('confirm_location') != 'yes':
             raise ValueError('Confirm that the browser-reported room location and accuracy are acceptable before saving.')
@@ -110,6 +111,7 @@ def qr(token, sid):
 @app.route('/admin/<token>/session/<sid>/manual', methods=['POST'])
 @admin_required
 def manual(token, sid):
+    _check_csrf()
     try:
         record(sid, request.form.get('student_name'), request.form.get('student_number'), 'manual')
         return redirect(url_for('manage', token=token, sid=sid))
@@ -120,4 +122,5 @@ def manual(token, sid):
 @app.route('/admin/<token>/session/<sid>/ack', methods=['POST'])
 @admin_required
 def acknowledgement(token, sid):
+    _check_csrf()
     get_session(sid)
