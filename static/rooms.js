@@ -8,7 +8,10 @@
   const consent = document.getElementById('confirm-location');
   const save = document.getElementById('save-room');
   const fields = ['latitude', 'longitude', 'accuracy', 'captured_at'].map(id => document.getElementById(`room-${id.replace('_', '-')}`));
+  let captureRequestNumber = 0;
   function clearCapture(message) {
+    captureRequestNumber += 1;
+    capture.disabled = false;
     fields.forEach(field => { field.value = ''; });
     consent.checked = false;
     consent.disabled = true;
@@ -32,6 +35,7 @@
   consent.addEventListener('change', () => { save.disabled = !consent.checked || !fields[0].value; });
   capture.addEventListener('click', () => {
     clearCapture('Requesting this browser’s location…');
+    const thisRequest = ++captureRequestNumber;
     if (!window.isSecureContext) {
       status.textContent = 'Location access is blocked here: browsers require HTTPS or localhost. A phone-on-LAN HTTP page is not a secure context.';
       return;
@@ -42,6 +46,7 @@
     }
     capture.disabled = true;
     navigator.geolocation.getCurrentPosition(position => {
+      if (thisRequest !== captureRequestNumber) return;
       capture.disabled = false;
       const coords = position.coords;
       if (!Number.isFinite(coords.latitude) || !Number.isFinite(coords.longitude) || !Number.isFinite(coords.accuracy) || coords.accuracy <= 0) {
@@ -57,6 +62,7 @@
       consent.disabled = false;
       save.disabled = true;
     }, error => {
+      if (thisRequest !== captureRequestNumber) return;
       capture.disabled = false;
       const messages = {
         1: 'Location permission was denied. Allow it in browser settings and retry; nothing was saved.',
