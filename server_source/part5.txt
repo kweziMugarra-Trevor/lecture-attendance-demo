@@ -1,3 +1,152 @@
-    print(f'Phone LAN address: {LAN_IP or "NOT DETECTED — set ATTENDANCE_HOST and restart"}', flush=True)
-    print('Listening on 0.0.0.0 for phones on the local network. Development server; demo only.\n', flush=True)
-    app.run(host='0.0.0.0', port=PORT, debug=False, use_reloader=False)
+# Student authentication and code-first check-in flow.
+import json
+import re
+import smtplib
+import ssl
+from email.message import EmailMessage
+from datetime import timedelta
+from werkzeug.security import check_password_hash, generate_password_hash
+from flask import session
+
+# Development gets an ephemeral signing key; deployments must explicitly configure one.
+_configured_secret = os.environ.get('ATTENDANCE_SECRET_KEY', '')
+_production_value = os.environ.get('ATTENDANCE_PRODUCTION', '').strip().lower()
+IS_PRODUCTION = _production_value not in ('', '0', 'false', 'no', 'off')
+if IS_PRODUCTION and len(_configured_secret) < 32:
+    raise SystemExit('Production requires ATTENDANCE_SECRET_KEY with at least 32 characters.')
+if IS_PRODUCTION and not ATTENDANCE_PUBLIC_URL:
+    raise SystemExit('Production requires ATTENDANCE_PUBLIC_URL set to the trusted HTTPS origin; the LAN HTTP link is demo-only.')
+if IS_PRODUCTION:
+    raise SystemExit('Production student check-in is disabled: no institutional student-number-to-email verification or shared rate limiter is implemented. Use synthetic data in demo mode only.')
+app.secret_key = _configured_secret or secrets.token_urlsafe(48)
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Lax',
+                  SESSION_COOKIE_SECURE=IS_PRODUCTION,
+                  PERMANENT_SESSION_LIFETIME=timedelta(hours=8))
+AUTH_CODE_TTL = 600
+CHECKIN_PASS_TTL = 600
+AUTH_CODE_LIMIT = 5
+STUDENT_EMAIL_DOMAINS = tuple(x.strip().lower().lstrip('@') for x in os.environ.get('STUDENT_EMAIL_DOMAINS', '').split(',') if x.strip())
+_auth_limits = {}
+
+
+def init_student_tables():
+    with db() as con:
+        con.executescript('''
+        CREATE TABLE IF NOT EXISTS students (
+          id INTEGER PRIMARY KEY, student_number TEXT NOT NULL, number_key TEXT NOT NULL UNIQUE,
+          student_name TEXT NOT NULL, email TEXT NOT NULL, email_key TEXT NOT NULL UNIQUE,
+          password_hash TEXT NOT NULL, email_verified_at TEXT NOT NULL, created_at TEXT NOT NULL,
+          auth_version INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS auth_challenges (
+          id TEXT PRIMARY KEY, purpose TEXT NOT NULL, identifier_key TEXT NOT NULL,
+          email_key TEXT NOT NULL, payload TEXT NOT NULL, code_hash TEXT NOT NULL,
+          expires_at REAL NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS auth_challenges_expiry ON auth_challenges(expires_at);
+        ''')
+        columns = {row['name'] for row in con.execute('PRAGMA table_info(students)').fetchall()}
+        if 'auth_version' not in columns:
+            con.execute('ALTER TABLE students ADD COLUMN auth_version INTEGER NOT NULL DEFAULT 0')
+
+
+init_db()
+init_student_tables()
+
+
+def _csrf_token():
+    if '_csrf' not in session:
+        session['_csrf'] = secrets.token_urlsafe(32)
+    return session['_csrf']
+
+
+def _check_csrf():
+    supplied = request.form.get('csrf_token', '')
+    expected = session.get('_csrf', '')
+    if not supplied or not expected or not hmac.compare_digest(str(supplied), str(expected)):
+        abort(400, description='The form expired. Reload and try again.')
+
+
+@app.context_processor
+def student_template_context():
+    return {'csrf_token': _csrf_token}
+
+
+def _rate_limit(bucket, limit, window=600):
+    now = time.time()
+    # Cap memory under attacker-controlled source identifiers.
+    if len(_auth_limits) > 5000:
+        for key in list(_auth_limits)[:2500]:
+            _auth_limits.pop(key, None)
+    queue = _auth_limits.setdefault(bucket, deque())
+    while queue and queue[0] <= now - window:
+        queue.popleft()
+    if len(queue) >= limit:
+        return False
+    queue.append(now)
+    return True
+
+
+def _ip_key():
+    # Do not trust forwarded headers unless a trusted proxy is explicitly added by deployment.
+    return request.remote_addr or 'unknown'
+
+
+def _email(value):
+    value = (value or '').strip().lower()
+    if len(value) > 254 or not re.fullmatch(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,63}", value):
+        raise ValueError('Enter a valid university email address.')
+    domain = value.rsplit('@', 1)[1]
+    if not STUDENT_EMAIL_DOMAINS or domain not in STUDENT_EMAIL_DOMAINS:
+        raise ValueError('Student email registration is not configured for this email domain.')
+    return value
+
+
+def _code_hash(code):
+    return hmac.new(app.secret_key.encode(), ('student-auth-code:' + code).encode(), hashlib.sha256).hexdigest()
+
+
+def _send_code(email, code, purpose):
+    host = os.environ.get('SMTP_HOST', '').strip()
+    user = os.environ.get('SMTP_USER', '').strip()
+    password = os.environ.get('SMTP_PASSWORD', '')
+    sender = os.environ.get('SMTP_FROM', '').strip()
+    try:
+        port = int(os.environ.get('SMTP_PORT', '587'))
+    except ValueError:
+        raise RuntimeError('Email delivery is not configured.')
+    if not (host and user and password and sender and 1 <= port <= 65535):
+        raise RuntimeError('Email delivery is not configured.')
+    msg = EmailMessage()
+    msg['Subject'] = 'Your LectureTrack verification code'
+    msg['From'] = sender
+    msg['To'] = email
+    msg.set_content(f'Your {purpose} code is {code}. It expires in 10 minutes. If you did not request this, ignore this email.')
+    context = ssl.create_default_context()
+    with smtplib.SMTP(host, port, timeout=15) as smtp:
+        smtp.ehlo()
+        smtp.starttls(context=context)
+        smtp.ehlo()
+        smtp.login(user, password)
+        smtp.send_message(msg)
+
+
+def _create_challenge(purpose, identifier, email, payload):
+    now = time.time()
+    challenge_id = secrets.token_urlsafe(24)
+    code = f'{secrets.randbelow(1_000_000):06d}'
+    with db() as con:
+        con.execute('BEGIN IMMEDIATE')
+        con.execute('DELETE FROM auth_challenges WHERE expires_at < ?', (now,))
+        con.execute('DELETE FROM auth_challenges WHERE purpose=? AND identifier_key=?', (purpose, identifier))
+        con.execute('INSERT INTO auth_challenges(id,purpose,identifier_key,email_key,payload,code_hash,expires_at,attempts,created_at) VALUES(?,?,?,?,?,?,?,?,?)',
+                    (challenge_id, purpose, identifier, email, json.dumps(payload), _code_hash(code), now + AUTH_CODE_TTL, 0, now))
+    try:
+        _send_code(email, code, 'verification' if purpose == 'register' else 'password reset')
+    except Exception:
+        # A failed delivery must not leave a usable code or reserve an identity.
+        with db() as con:
+            con.execute('DELETE FROM auth_challenges WHERE id=?', (challenge_id,))
+        app.logger.warning('Student email delivery failed; challenge removed.')
+        raise RuntimeError('We could not send a code. Check the email service configuration and try again.')
+    return challenge_id
