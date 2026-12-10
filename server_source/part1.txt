@@ -76,8 +76,17 @@ def lan_address():
 LAN_IP = lan_address()
 
 
+class ClosingSQLiteConnection(sqlite3.Connection):
+    """Commit/rollback on context exit and always release the file handle."""
+    def __exit__(self, exc_type, exc_value, traceback):
+        try:
+            return super().__exit__(exc_type, exc_value, traceback)
+        finally:
+            self.close()
+
+
 def db():
-    con = sqlite3.connect(DB_PATH, timeout=10)
+    con = sqlite3.connect(DB_PATH, timeout=10, factory=ClosingSQLiteConnection)
     con.row_factory = sqlite3.Row
     con.execute('PRAGMA foreign_keys=ON')
     return con
