@@ -61,7 +61,7 @@ def forgot_password(sid):
     number = request.form.get('student_number', '')
     key = ''.join(number.split()).casefold()
     session['reset_number_key'] = key
-    generic = 'If the account is eligible, a password reset code was sent to its university email.'
+    generic = 'If the account is eligible, a password reset code was sent to its verified email address.'
     if not _rate_limit('reset-ip:' + _ip_key(), 8, 3600) or not _rate_limit('reset-id:' + key, 3, 3600):
         return _render_auth(sid, s, 'forgot', generic)
     student = _get_student_by_number(number)

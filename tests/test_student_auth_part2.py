@@ -17,12 +17,10 @@ class StudentAuthFlowTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.db_path = Path(self.temp.name) / 'auth.sqlite3'
         self.original_db_path = attendance_app.DB_PATH
-        self.original_domains = attendance_app.STUDENT_EMAIL_DOMAINS
         self.original_testing = attendance_app.app.config.get('TESTING')
         attendance_app.DB_PATH = str(self.db_path)
         attendance_app.init_db()
         attendance_app.init_student_tables()
-        attendance_app.STUDENT_EMAIL_DOMAINS = ('student.example',)
         attendance_app.app.config['TESTING'] = True
         self.client = attendance_app.app.test_client()
         self.sent = []
@@ -40,7 +38,6 @@ class StudentAuthFlowTests(unittest.TestCase):
     def tearDown(self):
         self.mail_patch.stop()
         attendance_app.DB_PATH = self.original_db_path
-        attendance_app.STUDENT_EMAIL_DOMAINS = self.original_domains
         attendance_app.app.config['TESTING'] = self.original_testing
         self.temp.cleanup()
 
@@ -97,19 +94,22 @@ class StudentAuthFlowTests(unittest.TestCase):
         return response
 
 
-    def test_unconfigured_or_non_muni_domain_is_rejected_before_email_delivery(self):
-        self.pass_code_first()
-        self.client.get('/join/auth-session/register')
-        bad = self.client.post('/join/auth-session/register', data={
-            'student_name':'Synthetic Student','student_number':'SYN-101','email':'x@gmail.com','csrf_token':self.csrf(),
-        })
-        self.assertIn(b'not configured', bad.data)
-        self.assertEqual(self.sent, [])
-        attendance_app.STUDENT_EMAIL_DOMAINS = ()
-        bad = self.client.post('/join/auth-session/register', data={
-            'student_name':'Synthetic Student','student_number':'SYN-102','email':'x@student.example','csrf_token':self.csrf(),
-        })
-        self.assertIn(b'not configured', bad.data)
+    def test_registration_accepts_any_email_provider_and_verifies_mailbox(self):
+        self.complete_registration('SYN-101', 'Student+demo@Gmail.com')
+        self.assertEqual(self.sent[-1][0], 'student+demo@gmail.com')
+        with self.database() as con:
+            student = con.execute('SELECT email,email_verified_at FROM students WHERE number_key=?', ('syn-101',)).fetchone()
+        self.assertEqual(student['email'], 'student+demo@gmail.com')
+        self.assertTrue(student['email_verified_at'])
+
+    def test_email_validation_rejects_malformed_addresses(self):
+        for email in ('', 'x', 'x@@gmail.com', '.x@gmail.com', 'x..y@gmail.com',
+                      'x@-gmail.com', 'x@gmail..com', 'x@gmail.com.', 'x@localhost',
+                      'x y@gmail.com', 'x\\\\@gmail.com', 'x@exa_mple.com'):
+            with self.subTest(email=email), self.assertRaises(ValueError):
+                attendance_app._email(email)
+        self.assertEqual(attendance_app._email('Student.Tag+1@sub.example.org'),
+                         'student.tag+1@sub.example.org')
 
 
     def test_duplicate_attempt_does_not_create_an_unverified_reservation(self):

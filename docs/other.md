@@ -31,7 +31,7 @@ A QR and short-lived PIN can be relayed to someone elsewhere, and names/numbers 
 
 ## Student accounts and check-in security notes
 
-The student flow now asks for the rotating lecture code first, then a student-number/password login or new registration. New registrations collect a name, student number and university email, email a one-time code, and create the account only after that code is verified and a password of at least 12 characters is set. Passwords use Werkzeug scrypt hashes. Password reset codes go only to the verified address already stored for that student. Successful login/registration returns to the same lecture session; check-in uses the account identity from the database, never identity fields from the browser. A code accepted while the session is open grants a signed, session-specific ten-minute pass; changing the six-digit code does not interrupt that pass, but expiration or session closure does. Authenticated sessions have an eight-hour absolute lifetime, and password reset revokes existing sessions. Phone check-in retains the server-side 8 metre location rule. Coordinator manual entry remains available and is explicitly a separate route.
+The student flow now asks for the rotating lecture code first, then a student-number/password login or new registration. New registrations collect a name, student number and any syntactically valid email address, email a one-time code, and create the account only after that code is verified and a password of at least 12 characters is set. No email-domain allow-list is used; mailbox access is verified by the one-time code. Passwords use Werkzeug scrypt hashes. Password reset codes go only to the verified address already stored for that student. Successful login/registration returns to the same lecture session; check-in uses the account identity from the database, never identity fields from the browser. A code accepted while the session is open grants a signed, session-specific ten-minute pass; changing the six-digit code does not interrupt that pass, but expiration or session closure does. Authenticated sessions have an eight-hour absolute lifetime, and password reset revokes existing sessions. Phone check-in retains the server-side 8 metre location rule. Coordinator manual entry remains available and is explicitly a separate route.
 
 ### Required deployment configuration
 
@@ -40,7 +40,6 @@ This code does **not** terminate HTTPS and is **not production-ready**. The old 
 - `ATTENDANCE_PRODUCTION=1`
 - `ATTENDANCE_PUBLIC_URL=https://<your-approved-host>` (HTTPS origin only; this is intentionally not guessed)
 - `ATTENDANCE_SECRET_KEY=<at least 32 random characters from a secret manager>`
-- `STUDENT_EMAIL_DOMAINS=<comma-separated exact university-approved email domains>`; no Muni domain is presumed. Registration is disabled until the university supplies the authoritative domain(s).
 - SMTP: `SMTP_HOST`, `SMTP_PORT` (STARTTLS, normally 587), `SMTP_USER`, `SMTP_PASSWORD`, and `SMTP_FROM`. Delivery fails closed when configuration is absent or TLS/auth/send fails. Never commit these credentials.
 - `ATTENDANCE_DB=<persistent writable database path>`; current storage is local SQLite and is not a managed/replicated database. Protect it, back it up, and plan migration/backup/restore before production.
 
@@ -48,4 +47,4 @@ The code now refuses to start at all with `ATTENDANCE_PRODUCTION=1`: no institut
 
 ### Tests
 
-Run `python -m unittest discover -s tests -v`. The auth suite mocks the email sender and uses synthetic students; it never sends real mail. It exercises registration, invalid/expired one-time codes, domain allow-listing, duplicate prevention, password login/reset, CSRF, session revocation after password reset, legacy account-schema migration, the session-bound pass, identity non-overrides, production-mode fail-closed startup, location check-in and the existing coordinator/manual and room tests.
+Run `python -m unittest discover -s tests -v`. The auth suite mocks the email sender and uses synthetic students; it never sends real mail. It exercises registration, invalid/expired one-time codes, validation across different email providers, duplicate prevention, password login/reset, CSRF, session revocation after password reset, legacy account-schema migration, the session-bound pass, identity non-overrides, production-mode fail-closed startup, location check-in and the existing coordinator/manual and room tests.
