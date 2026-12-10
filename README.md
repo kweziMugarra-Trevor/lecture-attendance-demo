@@ -8,6 +8,12 @@ A beginner-friendly demonstration, not a production attendance or identity syste
 - Use **fictional test names and numbers only**. This demo uses HTTP, not HTTPS: names, numbers, PINs and even the admin link may be visible to someone monitoring or controlling the network. The SQLite database and exported CSV are not encrypted either. Do not use this for sensitive or real student data without a proper security and privacy review, consent/notice and institutional approval.
 - Anyone with the private admin link has full coordinator access to the app, including attendance lists and CSV. Never show or send that link to students. Keep your laptop and browser private. The student QR and student link are safe to display, but their PIN can be shared.
 
+## Saved classroom locations (demo feature)
+
+The coordinator page can capture a named room's latitude/longitude with the browser's geolocation permission, show the browser-reported accuracy in metres, then save only after an explicit confirmation. Existing rooms can be recaptured; new sessions can optionally select a saved room. A session stores a copy of that room's name, coordinates, accuracy and capture time, so correcting the saved room later does not change past sessions. Existing sessions are migrated with no room/location assigned.
+
+Browser geolocation requires a secure context: HTTPS, or localhost. The demo's ordinary HTTP address on a phone over Wi-Fi is not secure for this API, so location capture there will be unavailable unless the app is served through HTTPS. The app does not set an accuracy threshold, geofence radius, or student location check. Accuracy is an estimate, not a guaranteed classroom boundary. Room coordinates are precise location data and are stored unencrypted in SQLite; use fictional/test locations only and do not expose the admin link or database.
+
 ## First-time setup on Windows
 
 1. Extract the ZIP: right-click it, select **Extract All**, and open the extracted `attendance-demo` folder. Do not run it from inside the ZIP.
