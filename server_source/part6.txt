@@ -120,11 +120,11 @@ def register_student(sid):
         if exists:
             session['registration_id'] = number_key
             session['registration_challenge'] = ''
-            return _render_auth(sid, s, 'verify-register', notice='If eligible, a verification code was sent to your university email.')
+            return _render_auth(sid, s, 'verify-register', notice='If eligible, a verification code was sent to your email address.')
         challenge_id = _create_challenge('register', number_key, email, {'student_name': name, 'student_number': number, 'number_key': number_key, 'email': email})
         session['registration_id'] = number_key
         session['registration_challenge'] = challenge_id
-        return _render_auth(sid, s, 'verify-register', notice='If eligible, a verification code was sent to your university email.')
+        return _render_auth(sid, s, 'verify-register', notice='If eligible, a verification code was sent to your email address.')
     except (ValueError, RuntimeError) as exc:
         return _render_auth(sid, s, 'register', str(exc))
 
