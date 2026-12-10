@@ -52,6 +52,7 @@ def join(sid):
             return render_template('join.html', s=s, error='Too many attempts. Wait one minute and try again.', success=False), 429
         queue.append(now)
         try:
+            validate_checkin_location(sid, request.form.get('latitude'), request.form.get('longitude'), request.form.get('location_timestamp'))
             record(sid, request.form.get('student_name'), request.form.get('student_number'), 'phone', request.form.get('pin'))
             success = True
         except ValueError as exc:
