@@ -11,6 +11,7 @@ import socket
 import sqlite3
 import time
 from collections import defaultdict, deque
+from urllib.parse import urlsplit
 from datetime import date, datetime
 from functools import wraps
 
@@ -22,6 +23,27 @@ app.config['MAX_CONTENT_LENGTH'] = 16 * 1024
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get('ATTENDANCE_DB', os.path.join(BASE, 'attendance.sqlite3'))
 PORT = int(os.environ.get('ATTENDANCE_PORT', '5000'))
+MAX_CHECKIN_DISTANCE_M = 8.0
+MAX_LOCATION_AGE_SECONDS = 60.0
+MAX_LOCATION_FUTURE_SECONDS = 30.0
+
+def configured_public_url():
+    value = os.environ.get('ATTENDANCE_PUBLIC_URL', '').strip().rstrip('/')
+    if not value:
+        return None
+    try:
+        parsed = urlsplit(value)
+        hostname = parsed.hostname
+        parsed.port  # Accessing this validates any explicit port.
+    except ValueError as exc:
+        raise SystemExit('ATTENDANCE_PUBLIC_URL must be a valid HTTPS origin with a valid port.') from exc
+    if (parsed.scheme.lower() != 'https' or not hostname
+            or parsed.username is not None or parsed.password is not None
+            or parsed.path not in ('', '/') or parsed.query or parsed.fragment):
+        raise SystemExit('ATTENDANCE_PUBLIC_URL must be a trusted HTTPS origin (for example https://attendance.example.edu), without a path, query, or fragment.')
+    return value
+
+ATTENDANCE_PUBLIC_URL = configured_public_url()
 ADMIN_TOKEN = secrets.token_urlsafe(32)  # New on every start; never saved in database.
 CODE_KEY = secrets.token_bytes(32)
 CODE_SECONDS = 60
