@@ -27,7 +27,7 @@
         sessions = con.execute('SELECT * FROM sessions ORDER BY rowid DESC LIMIT 200').fetchall()
         rooms = con.execute('SELECT * FROM rooms ORDER BY name COLLATE NOCASE, id').fetchall()
     notice = request.args.get('notice')
-    return render_template('admin.html', token=token, sessions=sessions, rooms=rooms, error=error, notice=notice, today=date.today().isoformat(), lan=LAN_IP)
+    return render_template('admin.html', token=token, sessions=sessions, rooms=rooms, error=error, notice=notice, today=date.today().isoformat(), lan=LAN_IP, student_url_available=bool(ATTENDANCE_PUBLIC_URL or LAN_IP))
 
 
 @app.route('/admin/<token>/rooms/save', methods=['POST'])
@@ -82,7 +82,7 @@ def manage(token, sid):
     session = get_session(sid)
     with db() as con:
         students = con.execute('SELECT * FROM attendance WHERE session_id=? ORDER BY id', (sid,)).fetchall()
-    link = f'http://{LAN_IP}:{PORT}/join/{sid}' if LAN_IP else None
+    link = student_join_url(sid)
     return render_template('manage.html', token=token, s=session, students=students, link=link, code=code_for(sid), seconds=remaining(), error=request.args.get('error'))
 
 
@@ -97,9 +97,10 @@ def current_code(token, sid):
 @admin_required
 def qr(token, sid):
     get_session(sid)
-    if not LAN_IP:
-        abort(503, description='Set ATTENDANCE_HOST to your laptop LAN IPv4 address and restart.')
-    img = qrcode.make(f'http://{LAN_IP}:{PORT}/join/{sid}')
+    link = student_join_url(sid)
+    if not link:
+        abort(503, description='Set ATTENDANCE_HOST or ATTENDANCE_PUBLIC_URL and restart.')
+    img = qrcode.make(link)
     data = io.BytesIO()
     img.save(data, format='PNG')
     data.seek(0)
