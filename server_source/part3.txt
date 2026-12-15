@@ -6,19 +6,23 @@
                 raise ValueError('End time must be later than start time on the same day.')
             sid = secrets.token_urlsafe(18)
             room_id = clean(request.form.get('room_id'), 'Room', 100, False)
+            class_id = clean(request.form.get('class_id'), 'Class', 100, False)
             now = datetime.now().astimezone().isoformat(timespec='seconds')
             with db() as con:
                 con.execute('BEGIN IMMEDIATE')
                 room = con.execute('SELECT * FROM rooms WHERE id=?', (room_id,)).fetchone() if room_id else None
+                class_row = con.execute('SELECT * FROM classes WHERE id=?', (class_id,)).fetchone() if class_id else None
+                if class_id and class_row is None:
+                    raise ValueError('The selected class no longer exists. Reload and choose a saved class.')
                 if room_id and room is None:
                     raise ValueError('The selected room no longer exists. Reload and choose a saved room.')
                 con.execute('''INSERT INTO sessions
                     (id,programme,unit,unit_code,lecturer,coordinator,lecture_date,day,semester,start_time,end_time,created_at,
-                     room_id,room_name_snapshot,room_latitude_snapshot,room_longitude_snapshot,room_accuracy_snapshot,room_captured_at_snapshot)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                     class_id,room_id,room_name_snapshot,room_latitude_snapshot,room_longitude_snapshot,room_accuracy_snapshot,room_captured_at_snapshot)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
                     (sid,fields['programme'],fields['unit'],fields['unit_code'],fields['lecturer'],fields['coordinator'],
                      lecture_date.isoformat(),lecture_date.strftime('%A'),fields['semester'],start.strftime('%H:%M'),end.strftime('%H:%M'),now,
-                     room['id'] if room else None, room['name'] if room else None, room['latitude'] if room else None,
+                     class_row['id'] if class_row else None, room['id'] if room else None, room['name'] if room else None, room['latitude'] if room else None,
                      room['longitude'] if room else None, room['accuracy'] if room else None, room['captured_at'] if room else None))
             return redirect(url_for('manage', token=token, sid=sid))
         except ValueError as exc:
@@ -26,8 +30,12 @@
     with db() as con:
         sessions = con.execute('SELECT * FROM sessions ORDER BY rowid DESC LIMIT 200').fetchall()
         rooms = con.execute('SELECT * FROM rooms ORDER BY name COLLATE NOCASE, id').fetchall()
+        classes = con.execute('SELECT * FROM classes ORDER BY name COLLATE NOCASE').fetchall()
+        assignments = con.execute('''SELECT cc.id, c.name AS class_name, s.student_name, s.student_number, s.email
+            FROM class_coordinators cc JOIN classes c ON c.id=cc.class_id JOIN students s ON s.id=cc.student_id
+            ORDER BY c.name COLLATE NOCASE, s.student_name COLLATE NOCASE''').fetchall()
     notice = request.args.get('notice')
-    return render_template('admin.html', token=token, sessions=sessions, rooms=rooms, error=error, notice=notice, today=date.today().isoformat(), lan=LAN_IP, student_url_available=bool(ATTENDANCE_PUBLIC_URL or LAN_IP))
+    return render_template('admin.html', token=token, sessions=sessions, rooms=rooms, classes=classes, assignments=assignments, error=error, notice=notice, today=date.today().isoformat(), lan=LAN_IP, student_url_available=bool(ATTENDANCE_PUBLIC_URL or LAN_IP))
 
 
 @app.route('/admin/<token>/rooms/save', methods=['POST'])
