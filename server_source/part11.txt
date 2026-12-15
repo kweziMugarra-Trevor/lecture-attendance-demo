@@ -1,0 +1,128 @@
+@app.route('/coordinator/session/<sid>/ack', methods=['POST'])
+@coordinator_login_required
+def coordinator_acknowledgement(sid):
+    _check_csrf()
+    _coordinator_session(sid)
+    try:
+        lecturer = clean(request.form.get('lecturer_ack'), 'Lecturer acknowledgment', 150, False)
+        coordinator = clean(request.form.get('coordinator_ack'), 'Coordinator acknowledgment', 150, False)
+    except ValueError as exc:
+        return redirect(url_for('coordinator_manage', sid=sid, error=str(exc)))
+    student = _coordinator_user()
+    if student is None:
+        abort(404)
+    with db() as con:
+        con.execute('BEGIN IMMEDIATE')
+        if not con.execute('''SELECT 1 FROM sessions s JOIN class_coordinators cc ON cc.class_id=s.class_id
+            WHERE s.id=? AND cc.student_id=?''', (sid, student['id'])).fetchone():
+            abort(404)
+        con.execute('UPDATE sessions SET lecturer_ack=?,coordinator_ack=? WHERE id=?', (lecturer,coordinator,sid))
+    return redirect(url_for('coordinator_manage', sid=sid))
+
+
+@app.route('/coordinator/session/<sid>/close', methods=['POST'])
+@coordinator_login_required
+def coordinator_close(sid):
+    _check_csrf()
+    _coordinator_session(sid)
+    student = _coordinator_user()
+    if student is None:
+        abort(404)
+    with db() as con:
+        con.execute('BEGIN IMMEDIATE')
+        if not con.execute('''SELECT 1 FROM sessions s JOIN class_coordinators cc ON cc.class_id=s.class_id
+            WHERE s.id=? AND cc.student_id=?''', (sid, student['id'])).fetchone():
+            abort(404)
+        con.execute("UPDATE sessions SET status='closed' WHERE id=?", (sid,))
+    return redirect(url_for('coordinator_manage', sid=sid))
+
+
+@app.route('/coordinator/session/<sid>/code')
+@coordinator_login_required
+def coordinator_code(sid):
+    s = _coordinator_session(sid)
+    return {'code': code_for(sid) if s['status'] == 'open' else None, 'seconds': remaining(), 'status': s['status']}
+
+
+@app.route('/coordinator/session/<sid>/qr.png')
+@coordinator_login_required
+def coordinator_qr(sid):
+    _coordinator_session(sid)
+    link = student_join_url(sid)
+    if not link:
+        abort(503, description='Set ATTENDANCE_HOST or ATTENDANCE_PUBLIC_URL and restart.')
+    img = qrcode.make(link)
+    data = io.BytesIO()
+    img.save(data, format='PNG')
+    data.seek(0)
+    return send_file(data, mimetype='image/png')
+
+
+@app.route('/coordinator/session/<sid>/export.csv')
+@coordinator_login_required
+def coordinator_export(sid):
+    s = _coordinator_session(sid)
+    with db() as con:
+        students = con.execute('SELECT student_name,student_number,method,submitted_at FROM attendance WHERE session_id=? ORDER BY id', (sid,)).fetchall()
+    out = io.StringIO(newline='')
+    writer = csv.writer(out)
+    writer.writerow(['Programme','Unit','Unit code','Lecturer','Coordinator','Date','Day','Year','Semester','Start time','End time','Lecturer acknowledgment','Coordinator acknowledgment','Room','Room latitude','Room longitude','Room accuracy (m)','Room captured at','Student name','Student number','Method','Submitted at'])
+    base = [s['programme'],s['unit'],s['unit_code'],s['lecturer'],s['coordinator'],s['lecture_date'],s['day'],s['lecture_date'][:4],s['semester'],s['start_time'],s['end_time'],s['lecturer_ack'],s['coordinator_ack'],s['room_name_snapshot'],s['room_latitude_snapshot'],s['room_longitude_snapshot'],s['room_accuracy_snapshot'],s['room_captured_at_snapshot']]
+    for entry in students:
+        writer.writerow([csv_safe(x) for x in base + list(entry)])
+    response = make_response('\ufeff' + out.getvalue())
+    response.headers['Content-Type'] = 'text/csv; charset=utf-8'
+    response.headers['Content-Disposition'] = 'attachment; filename="attendance.csv"'
+    return response
+
+
+@app.route('/admin/<token>/classes/create', methods=['POST'])
+@admin_required
+def create_class(token):
+    _check_csrf()
+    try:
+        name = clean(request.form.get('name'), 'Class name', 120)
+        class_id = secrets.token_urlsafe(18)
+        with db() as con:
+            con.execute('INSERT INTO classes(id,name,created_at) VALUES(?,?,?)',
+                        (class_id,name,datetime.now().astimezone().isoformat(timespec='seconds')))
+        notice = 'Class registered.'
+    except (ValueError, sqlite3.IntegrityError) as exc:
+        notice = str(exc) if isinstance(exc, ValueError) else 'That class name is already registered.'
+    return redirect(url_for('admin', token=token, notice=notice))
+
+
+@app.route('/admin/<token>/classes/assign', methods=['POST'])
+@admin_required
+def assign_class_coordinator(token):
+    _check_csrf()
+    try:
+        class_id = clean(request.form.get('class_id'), 'Class', 100)
+        email = _email(request.form.get('email'))
+    except ValueError as exc:
+        return redirect(url_for('admin', token=token, notice=str(exc)))
+    try:
+        with db() as con:
+            con.execute('BEGIN IMMEDIATE')
+            target = con.execute("SELECT id FROM students WHERE email_key=? AND email_verified_at IS NOT NULL AND email_verified_at != ''", (email,)).fetchone()
+            if not con.execute('SELECT 1 FROM classes WHERE id=?', (class_id,)).fetchone():
+                raise ValueError('Select a registered class.')
+            if not target:
+                raise ValueError('No existing account with that verified email was found.')
+            con.execute('INSERT INTO class_coordinators(class_id,student_id,assigned_at) VALUES(?,?,?)',
+                        (class_id,target['id'],datetime.now().astimezone().isoformat(timespec='seconds')))
+        notice = 'Verified account assigned to the class.'
+    except sqlite3.IntegrityError:
+        notice = 'That account is already assigned to this class.'
+    except ValueError as exc:
+        notice = str(exc)
+    return redirect(url_for('admin', token=token, notice=notice))
+
+
+@app.route('/admin/<token>/classes/revoke/<int:assignment_id>', methods=['POST'])
+@admin_required
+def revoke_class_coordinator(token, assignment_id):
+    _check_csrf()
+    with db() as con:
+        con.execute('DELETE FROM class_coordinators WHERE id=?', (assignment_id,))
+    return redirect(url_for('admin', token=token, notice='Class coordinator assignment revoked.'))
