@@ -1,0 +1,70 @@
+@app.route('/coordinator/class/<class_id>', methods=['GET', 'POST'])
+@coordinator_login_required
+def coordinator_class(class_id):
+    class_row = _coordinator_class(class_id)
+    student = _coordinator_user()
+    error = None
+    if request.method == 'POST':
+        _check_csrf()
+        try:
+            fields = {k: clean(request.form.get(k), label, limit) for k, label, limit in [
+                ('unit','Unit',120), ('unit_code','Unit code',50), ('lecturer','Lecturer',100),
+                ('semester','Semester',50)]}
+            lecture_date = date.fromisoformat(clean(request.form.get('lecture_date'), 'Date', 10))
+            start = datetime.strptime(clean(request.form.get('start_time'), 'Start time', 5), '%H:%M').time()
+            end = datetime.strptime(clean(request.form.get('end_time'), 'End time', 5), '%H:%M').time()
+            if end <= start:
+                raise ValueError('End time must be later than start time on the same day.')
+            room_id = clean(request.form.get('room_id'), 'Room', 100, False)
+            sid = secrets.token_urlsafe(18)
+            now = datetime.now().astimezone().isoformat(timespec='seconds')
+            with db() as con:
+                con.execute('BEGIN IMMEDIATE')
+                # Recheck assignment inside the transaction before a scoped write.
+                if not con.execute('SELECT 1 FROM class_coordinators WHERE class_id=? AND student_id=?', (class_id, student['id'])).fetchone():
+                    abort(404)
+                room = con.execute('SELECT * FROM rooms WHERE id=?', (room_id,)).fetchone() if room_id else None
+                if room_id and room is None:
+                    raise ValueError('The selected room no longer exists. Reload and choose a saved room.')
+                con.execute('''INSERT INTO sessions
+                    (id,programme,unit,unit_code,lecturer,coordinator,lecture_date,day,semester,start_time,end_time,created_at,class_id,
+                     room_id,room_name_snapshot,room_latitude_snapshot,room_longitude_snapshot,room_accuracy_snapshot,room_captured_at_snapshot)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                    (sid,class_row['name'],fields['unit'],fields['unit_code'],fields['lecturer'],student['student_name'],
+                     lecture_date.isoformat(),lecture_date.strftime('%A'),fields['semester'],start.strftime('%H:%M'),end.strftime('%H:%M'),now,class_id,
+                     room['id'] if room else None,room['name'] if room else None,room['latitude'] if room else None,
+                     room['longitude'] if room else None,room['accuracy'] if room else None,room['captured_at'] if room else None))
+            return redirect(url_for('coordinator_manage', sid=sid))
+        except ValueError as exc:
+            error = str(exc) or 'Please check the date and times.'
+    with db() as con:
+        sessions = con.execute('SELECT * FROM sessions WHERE class_id=? ORDER BY rowid DESC LIMIT 200', (class_id,)).fetchall()
+        rooms = con.execute('SELECT * FROM rooms ORDER BY name COLLATE NOCASE,id').fetchall()
+    return render_template('coordinator_class.html', student=student, c=class_row, sessions=sessions, rooms=rooms, error=error, today=date.today().isoformat())
+
+
+@app.route('/coordinator/session/<sid>')
+@coordinator_login_required
+def coordinator_manage(sid):
+    s = _coordinator_session(sid)
+    with db() as con:
+        students = con.execute('SELECT * FROM attendance WHERE session_id=? ORDER BY id', (sid,)).fetchall()
+    return render_template('coordinator_manage.html', s=s, students=students,
+        link=student_join_url(sid), code=code_for(sid), seconds=remaining(), error=request.args.get('error'))
+
+
+@app.route('/coordinator/session/<sid>/manual', methods=['POST'])
+@coordinator_login_required
+def coordinator_manual(sid):
+    _check_csrf()
+    _coordinator_session(sid)
+    student = _coordinator_user()
+    if student is None:
+        abort(404)
+    try:
+        record(sid, request.form.get('student_name'), request.form.get('student_number'), 'manual', coordinator_id=student['id'])
+        return redirect(url_for('coordinator_manage', sid=sid))
+    except ValueError as exc:
+        return redirect(url_for('coordinator_manage', sid=sid, error=str(exc)))
+
+
