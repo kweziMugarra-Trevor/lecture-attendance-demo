@@ -6,7 +6,7 @@ A beginner-friendly demonstration, not a production attendance or identity syste
 
 - Install Python 3 from https://www.python.org/downloads/ if needed (during installation select **Add Python to PATH**). You need internet to install the Python packages the first time. The app itself does not need internet after installation.
 - Use **fictional test names and numbers only**. By default this demo uses HTTP, not HTTPS: names, numbers, PINs, location requests and even the admin link may be visible to someone monitoring or controlling the network. The SQLite database and exported CSV are not encrypted either. Do not use this for sensitive or real student data without a proper security and privacy review, consent/notice and institutional approval.
-- Anyone with the private admin link has full coordinator access to the app, including attendance lists and CSV. Never show or send that link to students. Keep your laptop and browser private. The student QR and student link are safe to display, but their PIN can be shared.
+- Anyone with the private admin link has full administrator access to the app, including coordinator assignments, attendance lists and CSV. Never show or send that link to students. Keep your laptop and browser private. Separately, assigned coordinators sign in with an existing verified LectureTrack account and can manage only the registered classes an administrator grants them. The student QR and student link are safe to display, but their PIN can be shared. Coordinator sign-in sends the account password to this demo; on the default HTTP setup, it is not protected in transit. Use only throwaway demo accounts and passwords that are not reused anywhere else. Do not enter an institutional password; real accounts require a properly secured HTTPS service and institutional security review.
 
 ## Saved classroom locations (demo feature)
 
@@ -30,6 +30,13 @@ Browser geolocation requires a secure context: HTTPS, or localhost. The demo's o
    If `py` is not recognised, install Python and reopen Command Prompt. If package installation fails, check your internet connection. If Windows says it cannot find `app.py`, make sure the Command Prompt is in the extracted folder.
 4. Leave that Command Prompt window open. It prints a **private admin link**, such as `http://127.0.0.1:5000/admin/<random-secret>`. Copy the complete actual link from your own window and open it in the laptop browser. The example is not a working link. The secret is random and changes whenever the app restarts; there are no default login credentials. Never publish the link or share your screen with the address bar visible.
 5. If Windows Defender Firewall asks, allow Python on **private networks** for this test (do not enable public networks). The app intentionally listens on **0.0.0.0**, meaning all network interfaces, so local phones can reach it. It may also be reachable by others on those networks: use only a trusted private network, and stop the app after the demo. If you do not want to allow this network access, do not run the demo. Firewall rules and network isolation still apply.
+
+## Class-scoped coordinator access
+
+1. From the private administrator page, register each class using a stable class label (for example, programme and year). Assign an existing verified LectureTrack account by its verified email address. New accounts must complete student email verification and registration first.
+2. The account holder opens the public home page and selects **Class coordinator sign in**, using their existing student number and password. Access is granted only to classes assigned by the administrator; it is not a general administrator login and cannot create or change assignments.
+3. A coordinator can create sessions within an assigned class and manage only sessions whose server-stored class ID matches that assignment. The coordinator cannot choose their own class scope by editing programme text or form values. The administrator can also associate a session with a registered class when creating it.
+4. Revoking an assignment takes effect on the next request. Existing sessions are migrated with no class assigned and are **not** auto-associated based on their programme text; only the administrator can continue managing those legacy sessions. Class registration/assignment and all coordinator actions are CSRF-protected. This remains a local demo, not a production identity or authorization service.
 
 ## Make and run a session
 

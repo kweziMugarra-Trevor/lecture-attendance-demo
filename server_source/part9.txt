@@ -1,0 +1,133 @@
+# Class-scoped coordinator access. Assignment is granted only by the private admin link.
+from flask import session as _web_session
+
+
+def init_coordinator_tables():
+    with db() as con:
+        con.executescript('''
+        CREATE TABLE IF NOT EXISTS class_coordinators (
+          id INTEGER PRIMARY KEY, class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+          student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+          assigned_at TEXT NOT NULL, UNIQUE(class_id, student_id)
+        );
+        CREATE INDEX IF NOT EXISTS class_coordinators_by_student ON class_coordinators(student_id, class_id);
+        ''')
+        columns = {row['name'] for row in con.execute('PRAGMA table_info(sessions)').fetchall()}
+        if 'class_id' not in columns:
+            con.execute('ALTER TABLE sessions ADD COLUMN class_id TEXT REFERENCES classes(id)')
+
+
+init_coordinator_tables()
+
+
+def _coordinator_user():
+    student_id = _web_session.get('coordinator_student_id')
+    expires_at = _web_session.get('coordinator_expires_at')
+    version = _web_session.get('coordinator_auth_version')
+    if not isinstance(student_id, int) or not isinstance(expires_at, (int, float)) or expires_at <= time.time():
+        _web_session.pop('coordinator_student_id', None)
+        _web_session.pop('coordinator_auth_version', None)
+        _web_session.pop('coordinator_expires_at', None)
+        return None
+    with db() as con:
+        student = con.execute('SELECT id,student_name,student_number,email,auth_version,email_verified_at FROM students WHERE id=?', (student_id,)).fetchone()
+    if not student or not student['email_verified_at'] or student['auth_version'] != version:
+        _web_session.pop('coordinator_student_id', None)
+        _web_session.pop('coordinator_auth_version', None)
+        _web_session.pop('coordinator_expires_at', None)
+        return None
+    return student
+
+
+def coordinator_login_required(fn):
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        if _coordinator_user() is None:
+            return redirect(url_for('coordinator_login'))
+        return fn(*args, **kwargs)
+    return wrapped
+
+
+def _require_class_coordinator(class_id):
+    student = _coordinator_user()
+    if student is None:
+        abort(404)
+    with db() as con:
+        allowed = con.execute('SELECT 1 FROM class_coordinators WHERE class_id=? AND student_id=?',
+                              (class_id, student['id'])).fetchone()
+    if not allowed:
+        abort(404)
+    return student
+
+
+def _coordinator_session(sid):
+    with db() as con:
+        row = con.execute('SELECT * FROM sessions WHERE id=? AND class_id IS NOT NULL', (sid,)).fetchone()
+    if row is None:
+        abort(404)
+    _require_class_coordinator(row['class_id'])
+    return row
+
+
+def _coordinator_class(class_id):
+    _require_class_coordinator(class_id)
+    with db() as con:
+        row = con.execute('SELECT * FROM classes WHERE id=?', (class_id,)).fetchone()
+    if row is None:
+        abort(404)
+    return row
+
+
+@app.route('/coordinator/login', methods=['GET', 'POST'])
+def coordinator_login():
+    if _coordinator_user():
+        return redirect(url_for('coordinator_home'))
+    error = None
+    if request.method == 'POST':
+        _check_csrf()
+        number = request.form.get('student_number', '')
+        key = ''.join(number.split()).casefold()
+        if not _rate_limit('coordinator-login-ip:' + _ip_key(), 20, 600) or not _rate_limit('coordinator-login-id:' + key, 8, 600):
+            error = 'Unable to sign in. Check your details or wait before trying again.'
+        else:
+            student = _get_student_by_number(number)
+            supplied_password = request.form.get('password', '')
+            valid = bool(student and student['email_verified_at'] and check_password_hash(student['password_hash'], supplied_password))
+            if not valid:
+                if not student:
+                    check_password_hash(generate_password_hash('not-a-real-password-for-timing', method='scrypt'), supplied_password)
+                error = 'Unable to sign in. Check your details and try again.'
+            else:
+                with db() as con:
+                    assigned = con.execute('SELECT 1 FROM class_coordinators WHERE student_id=? LIMIT 1', (student['id'],)).fetchone()
+                if not assigned:
+                    error = 'This verified account has no coordinator assignment. Contact the administrator.'
+                else:
+                    _web_session.clear()
+                    _web_session['_csrf'] = secrets.token_urlsafe(32)
+                    _web_session['coordinator_student_id'] = student['id']
+                    _web_session['coordinator_auth_version'] = student['auth_version']
+                    _web_session['coordinator_expires_at'] = time.time() + app.permanent_session_lifetime.total_seconds()
+                    _web_session.permanent = True
+                    return redirect(url_for('coordinator_home'))
+    return render_template('coordinator_login.html', error=error)
+
+
+@app.route('/coordinator/logout', methods=['POST'])
+@coordinator_login_required
+def coordinator_logout():
+    _check_csrf()
+    _web_session.clear()
+    return redirect(url_for('coordinator_login'))
+
+
+@app.route('/coordinator')
+@coordinator_login_required
+def coordinator_home():
+    student = _coordinator_user()
+    with db() as con:
+        classes = con.execute('''SELECT c.* FROM classes c JOIN class_coordinators cc ON cc.class_id=c.id
+            WHERE cc.student_id=? ORDER BY c.name COLLATE NOCASE''', (student['id'],)).fetchall()
+    return render_template('coordinator_home.html', student=student, classes=classes)
+
+
