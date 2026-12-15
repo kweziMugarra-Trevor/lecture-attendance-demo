@@ -72,7 +72,7 @@ def validate_checkin_location(sid, latitude_value, longitude_value, timestamp_va
         raise ValueError('The browser-reported location is outside the 8 metre check-in range. Move closer and retry, or ask the coordinator to use manual entry.')
 
 
-def record(sid, name, number, method, pin=None):
+def record(sid, name, number, method, pin=None, coordinator_id=None):
     name = clean(name, 'Student name', 100)
     number = clean(number, 'Student number', 60)
     key = ''.join(number.split()).casefold()
@@ -83,6 +83,10 @@ def record(sid, name, number, method, pin=None):
     # Check status and insert in one transaction so closing cannot race a submission.
     with db() as con:
         con.execute('BEGIN IMMEDIATE')
+        if coordinator_id is not None and not con.execute('''SELECT 1 FROM sessions s
+            JOIN class_coordinators cc ON cc.class_id=s.class_id
+            WHERE s.id=? AND cc.student_id=?''', (sid, coordinator_id)).fetchone():
+            abort(404)
         session = con.execute('SELECT status FROM sessions WHERE id=?', (sid,)).fetchone()
         if not session:
             abort(404)
@@ -121,6 +125,7 @@ def home():
 def admin(token):
     error = None
     if request.method == 'POST':
+        _check_csrf()
         try:
             fields = {k: clean(request.form.get(k), label, limit) for k, label, limit in [
                 ('programme','Course / programme',120), ('unit','Unit',120), ('unit_code','Unit code',50),
