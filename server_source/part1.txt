@@ -96,6 +96,9 @@ def init_db():
     """Create current tables and add only nullable room fields to older databases."""
     with db() as con:
         con.executescript('''
+        CREATE TABLE IF NOT EXISTS classes (
+          id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE, created_at TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS sessions (
           id TEXT PRIMARY KEY, programme TEXT NOT NULL, unit TEXT NOT NULL, unit_code TEXT NOT NULL,
           lecturer TEXT NOT NULL, coordinator TEXT NOT NULL, lecture_date TEXT NOT NULL,
@@ -113,10 +116,17 @@ def init_db():
           id TEXT PRIMARY KEY, name TEXT NOT NULL, latitude REAL NOT NULL, longitude REAL NOT NULL,
           accuracy REAL NOT NULL, captured_at TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS class_coordinators (
+          id INTEGER PRIMARY KEY, class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+          student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+          assigned_at TEXT NOT NULL, UNIQUE(class_id, student_id)
+        );
+        CREATE INDEX IF NOT EXISTS class_coordinators_by_student ON class_coordinators(student_id, class_id);
         ''')
         # Safe, idempotent migration: existing rows retain their data and receive NULL room fields.
         columns = {row['name'] for row in con.execute('PRAGMA table_info(sessions)').fetchall()}
         additions = {
+            'class_id': 'TEXT REFERENCES classes(id)',
             'room_id': 'TEXT REFERENCES rooms(id)',
             'room_name_snapshot': 'TEXT',
             'room_latitude_snapshot': 'REAL',
