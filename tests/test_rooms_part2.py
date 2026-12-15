@@ -78,8 +78,11 @@ class RoomManagementTests(unittest.TestCase):
         with sqlite3.connect(legacy, factory=attendance_app.ClosingSQLiteConnection) as migrated:
             self.assertEqual(migrated.execute("SELECT COUNT(*) FROM sessions WHERE id='old-sid'").fetchone()[0], 1)
             self.assertEqual(migrated.execute('SELECT COUNT(*) FROM attendance').fetchone()[0], 1)
-            self.assertIsNone(migrated.execute('SELECT room_id,room_name_snapshot FROM sessions WHERE id=?', ('old-sid',)).fetchone()[0])
+            migrated_session = migrated.execute('SELECT room_id,room_name_snapshot,class_id FROM sessions WHERE id=?', ('old-sid',)).fetchone()
+            self.assertIsNone(migrated_session[0])
+            self.assertIsNone(migrated_session[2])
             self.assertEqual(migrated.execute('SELECT COUNT(*) FROM rooms').fetchone()[0], 0)
+            self.assertEqual(migrated.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='class_coordinators'").fetchone()[0], 1)
 
 
     def test_session_can_be_created_without_room_and_bad_room_id_is_rejected(self):
