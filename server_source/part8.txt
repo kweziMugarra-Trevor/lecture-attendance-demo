@@ -9,10 +9,3 @@ def record_student_for_session(sid, student):
                         (sid, student['student_name'], student['student_number'], student['number_key'], 'phone', datetime.now().astimezone().isoformat(timespec='seconds')))
         except sqlite3.IntegrityError:
             raise ValueError('This student number is already recorded for this session.')
-
-
-if __name__ == '__main__':
-    logging.getLogger('werkzeug').setLevel(logging.ERROR)  # Avoid logging secret URLs.
-    print('\nATTENDANCE DEMO — Keep this admin link private:', flush=True)
-    print(f'http://127.0.0.1:{PORT}/admin/{ADMIN_TOKEN}', flush=True)
-    app.run(host='0.0.0.0', port=PORT, debug=False)
