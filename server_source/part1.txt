@@ -92,6 +92,22 @@ def db():
     return con
 
 
+def _lecture_summaries(con, coordinator_id=None):
+    """Return session-level totals, limited in SQL to a coordinator's current assignments."""
+    query = '''SELECT s.id, s.unit, s.unit_code, s.lecture_date, s.day, s.start_time, s.end_time,
+                     s.status, c.name AS class_name, COUNT(a.id) AS attendance_count
+              FROM sessions s
+              LEFT JOIN classes c ON c.id=s.class_id
+              LEFT JOIN attendance a ON a.session_id=s.id'''
+    params = ()
+    if coordinator_id is not None:
+        query += ''' WHERE s.class_id IN
+                     (SELECT class_id FROM class_coordinators WHERE student_id=?)'''
+        params = (coordinator_id,)
+    query += ' GROUP BY s.id ORDER BY s.lecture_date DESC, s.start_time DESC, s.rowid DESC'
+    return con.execute(query, params).fetchall()
+
+
 def init_db():
     """Create current tables and add only nullable room fields to older databases."""
     with db() as con:
