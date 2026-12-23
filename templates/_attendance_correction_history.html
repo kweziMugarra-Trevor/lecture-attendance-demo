@@ -1,0 +1,16 @@
+<section class="card correction-history">
+  <div class="section-heading"><div><h2>Correction history</h2><p>Audit entries remain here even after an attendance entry is removed.</p></div></div>
+  <ol>
+  {% for item in correction_history %}
+    <li>
+      <strong>Attendance #{{ item.attendance_id }} — {{ 'updated' if item.action == 'updated' else 'removed' }}</strong>
+      <p>{{ item.corrected_at }} · {{ item.actor_name }}{% if item.actor_type == 'coordinator' %} (coordinator account #{{ item.actor_id }}){% else %} (administrator){% endif %}</p>
+      <p>Before: {{ item.before_name }} — {{ item.before_number }}</p>
+      {% if item.action == 'updated' %}<p>After: {{ item.after_name }} — {{ item.after_number }}</p>{% else %}<p>After: removed from the attendance list.</p>{% endif %}
+      <p>Reason: {{ item.reason }}</p>
+    </li>
+  {% else %}
+    <li class="empty">No corrections recorded.</li>
+  {% endfor %}
+  </ol>
+</section>

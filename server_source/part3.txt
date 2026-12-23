@@ -91,8 +91,9 @@ def manage(token, sid):
     session = get_session(sid)
     with db() as con:
         students = con.execute('SELECT * FROM attendance WHERE session_id=? ORDER BY id', (sid,)).fetchall()
+        correction_history = con.execute('SELECT * FROM attendance_correction_audit WHERE session_id=? ORDER BY id DESC', (sid,)).fetchall()
     link = student_join_url(sid)
-    return render_template('manage.html', token=token, s=session, students=students, link=link, code=code_for(sid), seconds=remaining(), error=request.args.get('error'))
+    return render_template('manage.html', token=token, s=session, students=students, correction_history=correction_history, link=link, code=code_for(sid), seconds=remaining(), error=request.args.get('error'))
 
 
 @app.route('/admin/<token>/session/<sid>/code')

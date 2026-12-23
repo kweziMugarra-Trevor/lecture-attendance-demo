@@ -1,0 +1,18 @@
+<details class="correction-controls"><summary>Correct / remove</summary>
+<p class="hint">Corrections are allowed after a session closes; this does not reopen it. Give a reason for every change.</p>
+<form method="post" action="{{ edit_url }}" class="stack">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="expected_revision" value="{{ student.revision }}">
+  <label>Student name<input name="student_name" maxlength="100" value="{{ student.student_name }}" required></label>
+  <label>Student number<input name="student_number" maxlength="60" value="{{ student.student_number }}" required></label>
+  <label>Reason for correction<input name="reason" maxlength="500" required></label>
+  <button class="button secondary" type="submit">Save correction</button>
+</form>
+<form method="post" action="{{ remove_url }}" class="stack">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="expected_revision" value="{{ student.revision }}">
+  <label>Reason for removal<input name="reason" maxlength="500" required></label>
+  <label><input type="checkbox" name="confirm_remove" value="yes" required> I confirm removal of this attendance entry</label>
+  <button class="button danger" type="submit">Remove attendance</button>
+</form>
+</details>

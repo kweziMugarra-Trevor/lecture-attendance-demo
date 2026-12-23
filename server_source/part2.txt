@@ -93,8 +93,9 @@ def record(sid, name, number, method, pin=None, coordinator_id=None):
         if session['status'] != 'open':
             raise ValueError('This session is closed; attendance can no longer be submitted.')
         try:
-            con.execute('INSERT INTO attendance (session_id,student_name,student_number,number_key,method,submitted_at) VALUES (?,?,?,?,?,?)',
-                        (sid, name, number, key, method, datetime.now().astimezone().isoformat(timespec='seconds')))
+            next_id = next_attendance_id(con)
+            con.execute('INSERT INTO attendance (id,session_id,student_name,student_number,number_key,method,submitted_at) VALUES (?,?,?,?,?,?,?)',
+                        (next_id, sid, name, number, key, method, datetime.now().astimezone().isoformat(timespec='seconds')))
         except sqlite3.IntegrityError:
             raise ValueError('This student number is already recorded for this session.')
 

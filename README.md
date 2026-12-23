@@ -38,6 +38,12 @@ Browser geolocation requires a secure context: HTTPS, or localhost. The demo's o
 3. A coordinator can create sessions within an assigned class and manage only sessions whose server-stored class ID matches that assignment. The coordinator cannot choose their own class scope by editing programme text or form values. The administrator can also associate a session with a registered class when creating it.
 4. Revoking an assignment takes effect on the next request. Existing sessions are migrated with no class assigned and are **not** auto-associated based on their programme text; only the administrator can continue managing those legacy sessions. Class registration/assignment and all coordinator actions are CSRF-protected. This remains a local demo, not a production identity or authorization service.
 
+## Correcting attendance entries
+
+An administrator or an assigned coordinator can correct a spelling mistake or student number, or remove an entry recorded against the wrong person. Coordinators can act only on sessions in classes currently assigned to their verified account; access is checked again at write time. Corrections change only the attendance snapshot, not a student's account or identity record. Student-number normalization and the existing per-session duplicate rule also apply to corrections.
+
+Every edit or removal requires a reason. Removal requires an additional explicit confirmation. Changes are committed together with a persistent audit record containing the actor (administrator role or coordinator account ID/name), timestamp, reason, and before/after values. The session page shows only that session's audit history, including entries later removed. Corrections remain available after a session is closed but never reopen or otherwise change its status; new attendance submissions remain disabled. Stale forms are rejected rather than overwriting a newer edit. The audit history is stored in the same unencrypted SQLite database and is not included in the CSV export. Continue using synthetic data only.
+
 ## Make and run a session
 
 1. Connect the laptop and student phones to the **same private Wi-Fi**. Some school/guest Wi-Fi networks prevent devices from communicating even when on the same Wi-Fi; a suitable private hotspot or another network may be needed.
