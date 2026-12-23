@@ -49,7 +49,8 @@ def coordinator_manage(sid):
     s = _coordinator_session(sid)
     with db() as con:
         students = con.execute('SELECT * FROM attendance WHERE session_id=? ORDER BY id', (sid,)).fetchall()
-    return render_template('coordinator_manage.html', s=s, students=students,
+        correction_history = con.execute('SELECT * FROM attendance_correction_audit WHERE session_id=? ORDER BY id DESC', (sid,)).fetchall()
+    return render_template('coordinator_manage.html', s=s, students=students, correction_history=correction_history,
         link=student_join_url(sid), code=code_for(sid), seconds=remaining(), error=request.args.get('error'))
 
 
