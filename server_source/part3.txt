@@ -29,13 +29,14 @@
             error = str(exc) or 'Please check the date and times.'
     with db() as con:
         sessions = con.execute('SELECT * FROM sessions ORDER BY rowid DESC LIMIT 200').fetchall()
+        summaries = _lecture_summaries(con)
         rooms = con.execute('SELECT * FROM rooms ORDER BY name COLLATE NOCASE, id').fetchall()
         classes = con.execute('SELECT * FROM classes ORDER BY name COLLATE NOCASE').fetchall()
         assignments = con.execute('''SELECT cc.id, c.name AS class_name, s.student_name, s.student_number, s.email
             FROM class_coordinators cc JOIN classes c ON c.id=cc.class_id JOIN students s ON s.id=cc.student_id
             ORDER BY c.name COLLATE NOCASE, s.student_name COLLATE NOCASE''').fetchall()
     notice = request.args.get('notice')
-    return render_template('admin.html', token=token, sessions=sessions, rooms=rooms, classes=classes, assignments=assignments, error=error, notice=notice, today=date.today().isoformat(), lan=LAN_IP, student_url_available=bool(ATTENDANCE_PUBLIC_URL or LAN_IP))
+    return render_template('admin.html', token=token, sessions=sessions, summaries=summaries, rooms=rooms, classes=classes, assignments=assignments, error=error, notice=notice, today=date.today().isoformat(), lan=LAN_IP, student_url_available=bool(ATTENDANCE_PUBLIC_URL or LAN_IP))
 
 
 @app.route('/admin/<token>/rooms/save', methods=['POST'])

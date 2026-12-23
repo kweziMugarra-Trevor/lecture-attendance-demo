@@ -128,6 +128,7 @@ def coordinator_home():
     with db() as con:
         classes = con.execute('''SELECT c.* FROM classes c JOIN class_coordinators cc ON cc.class_id=c.id
             WHERE cc.student_id=? ORDER BY c.name COLLATE NOCASE''', (student['id'],)).fetchall()
-    return render_template('coordinator_home.html', student=student, classes=classes)
+        summaries = _lecture_summaries(con, student['id'])
+    return render_template('coordinator_home.html', student=student, classes=classes, summaries=summaries)
 
 
