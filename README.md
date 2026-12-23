@@ -31,6 +31,10 @@ Browser geolocation requires a secure context: HTTPS, or localhost. The demo's o
 4. Leave that Command Prompt window open. It prints a **private admin link**, such as `http://127.0.0.1:5000/admin/<random-secret>`. Copy the complete actual link from your own window and open it in the laptop browser. The example is not a working link. The secret is random and changes whenever the app restarts; there are no default login credentials. Never publish the link or share your screen with the address bar visible.
 5. If Windows Defender Firewall asks, allow Python on **private networks** for this test (do not enable public networks). The app intentionally listens on **0.0.0.0**, meaning all network interfaces, so local phones can reach it. It may also be reachable by others on those networks: use only a trusted private network, and stop the app after the demo. If you do not want to allow this network access, do not run the demo. Firewall rules and network isolation still apply.
 
+## Lecture summaries
+
+The administrator page and signed-in coordinator home show a lecture-by-lecture overview: unit, date and time, class, open/closed state, and the number of attendance records currently saved for that lecture. Coordinators see only sessions linked to classes currently assigned to their account; old unassigned sessions remain administrator-only. The overview does not list attendee names or numbers. This demo has no verified class roster, so it deliberately does not calculate absence totals or attendance percentages/rates. The count means recorded entries only; it does not verify who was expected or physically present.
+
 ## Class-scoped coordinator access
 
 1. From the private administrator page, register each class using a stable class label (for example, programme and year). Assign an existing verified LectureTrack account by its verified email address. New accounts must complete student email verification and registration first.
